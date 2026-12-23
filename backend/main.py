@@ -1,5 +1,7 @@
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import uuid
@@ -135,9 +137,50 @@ def create_video_writer(output_path: str, fps: float, width: int, height: int):
     raise RuntimeError("Could not initialize OpenCV VideoWriter.")
 
 
+@app.get("/")
+def root():
+    return {
+        "service": "TRAFFICMIND AI Backend",
+        "status": "online",
+        "health": "/api/health",
+        "docs": "/docs",
+    }
+
+
 @app.get("/api/health")
 def health():
     return {"status": "online", "model": MODEL_NAME}
+
+
+def transcode_to_h264(input_path: str, output_path: str) -> bool:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return False
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-i",
+        input_path,
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        output_path,
+    ]
+    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return res.returncode == 0 and os.path.exists(output_path)
+
+
+def get_public_base_url(request: Request) -> str:
+    if PUBLIC_BASE_URL:
+        return PUBLIC_BASE_URL
+    base = str(request.base_url).rstrip("/")
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if forwarded_proto == "https" and base.startswith("http://"):
+        base = "https://" + base[len("http://"):]
+    return base
 
 
 # ==========================================
@@ -150,6 +193,9 @@ async def analyze_video(request: Request, file: UploadFile = File(...)):
 
     suffix = os.path.splitext(file.filename)[1]
     temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    cap = None
+    writer = None
+    raw_output_path = None
     try:
         temp_file.write(await file.read())
         temp_file.close()
@@ -165,8 +211,9 @@ async def analyze_video(request: Request, file: UploadFile = File(...)):
         analysis_id = uuid.uuid4().hex[:10]
         output_filename = f"annotated_{analysis_id}.mp4"
         output_path = os.path.join(OUTPUT_DIR, output_filename)
+        raw_output_path = os.path.join(OUTPUT_DIR, f"raw_{analysis_id}.mp4")
 
-        writer = create_video_writer(output_path, fps, width, height)
+        writer = create_video_writer(raw_output_path, fps, width, height)
 
         # Deduplicate using ByteTrack persistent track IDs
         seen_ids_by_type = {name: set() for name in VEHICLE_CLASSES.values()}
@@ -201,7 +248,16 @@ async def analyze_video(request: Request, file: UploadFile = File(...)):
             writer.write(result.plot())
 
         cap.release()
+        cap = None
         writer.release()
+        writer = None
+
+        # Convert to browser-playable H.264 MP4 when ffmpeg is available
+        if transcode_to_h264(raw_output_path, output_path):
+            os.remove(raw_output_path)
+        else:
+            os.replace(raw_output_path, output_path)
+        raw_output_path = None
 
         counts_by_type = {k: len(v) for k, v in seen_ids_by_type.items()}
         total_vehicles = sum(counts_by_type.values())
@@ -232,7 +288,7 @@ async def analyze_video(request: Request, file: UploadFile = File(...)):
         conn.commit()
         conn.close()
 
-        base_url = PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
+        base_url = get_public_base_url(request)
 
         return {
             "analysis_id": analysis_id,
@@ -245,6 +301,12 @@ async def analyze_video(request: Request, file: UploadFile = File(...)):
             "annotated_video_url": f"{base_url}/outputs/{output_filename}",
         }
     finally:
+        if cap is not None:
+            cap.release()
+        if writer is not None:
+            writer.release()
+        if raw_output_path and os.path.exists(raw_output_path):
+            os.remove(raw_output_path)
         if os.path.exists(temp_file.name):
             os.remove(temp_file.name)
 
