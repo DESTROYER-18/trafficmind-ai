@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Node / Frontend
+node_modules/
+frontend/dist/
+
+# Project runtime outputs, local database & model weights
+backend/outputs/
+backend/*.db
+backend/*.pt
+*.mp4
