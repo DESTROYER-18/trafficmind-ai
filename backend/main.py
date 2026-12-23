@@ -4,7 +4,7 @@ import tempfile
 import threading
 import uuid
 from datetime import datetime
-from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi import FastAPI, File, Request, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -14,15 +14,18 @@ from ultralytics import YOLO
 
 app = FastAPI(title="TRAFFICMIND AI - Smart Traffic Control & Violation Backend")
 
+CORS_ORIGINS_RAW = os.environ.get("CORS_ORIGINS", "*").strip()
+CORS_ORIGINS = [o.strip() for o in CORS_ORIGINS_RAW.split(",") if o.strip()] or ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials="*" not in CORS_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-OUTPUT_DIR = "outputs"
+OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "outputs")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 app.mount("/outputs", StaticFiles(directory=OUTPUT_DIR), name="outputs")
 
@@ -36,7 +39,8 @@ VEHICLE_CLASSES = {
 }
 
 MODEL_NAME = os.environ.get("YOLO_MODEL", "yolo11n.pt")
-DB_PATH = "trafficmind.db"
+DB_PATH = os.environ.get("DB_PATH", "trafficmind.db")
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
 
 
 def get_db():
@@ -140,7 +144,7 @@ def health():
 # 1. UPLOADED VIDEO VEHICLE COUNTER (REAL AI)
 # ==========================================
 @app.post("/api/analyze-video")
-async def analyze_video(file: UploadFile = File(...)):
+async def analyze_video(request: Request, file: UploadFile = File(...)):
     if not file.filename.lower().endswith((".mp4", ".avi", ".mov", ".mkv")):
         raise HTTPException(status_code=400, detail="Unsupported video format. Use MP4, AVI, MOV, or MKV.")
 
@@ -228,6 +232,8 @@ async def analyze_video(file: UploadFile = File(...)):
         conn.commit()
         conn.close()
 
+        base_url = PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
+
         return {
             "analysis_id": analysis_id,
             "filename": file.filename,
@@ -236,7 +242,7 @@ async def analyze_video(file: UploadFile = File(...)):
             "traffic_density": density,
             "frames_processed": frames_processed,
             "duration_seconds": duration_sec,
-            "annotated_video_url": f"http://localhost:8000/outputs/{output_filename}",
+            "annotated_video_url": f"{base_url}/outputs/{output_filename}",
         }
     finally:
         if os.path.exists(temp_file.name):

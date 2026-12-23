@@ -51,7 +51,13 @@ import {
   Legend,
 } from "recharts";
 
-const API_URL = "http://localhost:8000";
+const isLocalHost =
+  typeof window !== "undefined" &&
+  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
+const API_URL = (
+  import.meta.env.VITE_API_URL || (isLocalHost ? "http://localhost:8000" : "")
+).replace(/\/+$/, "");
 
 const VIOLATION_TYPES = [
   "Rider Without Helmet",
@@ -369,6 +375,10 @@ export default function App() {
 
   // Check backend health on mount
   useEffect(() => {
+    if (!API_URL) {
+      setBackendOnline(false);
+      return;
+    }
     const checkHealth = async () => {
       try {
         const res = await fetch(`${API_URL}/api/health`);
@@ -391,7 +401,7 @@ export default function App() {
 
   // Poll webcam stats when webcam stream is active
   useEffect(() => {
-    if (!webcamOn) return;
+    if (!webcamOn || !API_URL) return;
     const interval = setInterval(async () => {
       try {
         const res = await fetch(`${API_URL}/api/webcam-stats`);
@@ -429,6 +439,12 @@ export default function App() {
   // Upload & analyze video with real FastAPI YOLO backend
   const handleVideoUpload = async () => {
     if (!selectedFile) return;
+    if (!API_URL) {
+      setVideoError(
+        "No AI backend URL configured for this deployment. Set the VITE_API_URL environment variable to a hosted FastAPI + YOLO backend URL, then redeploy."
+      );
+      return;
+    }
     setAnalyzing(true);
     setVideoError("");
     setVideoResult(null);
@@ -451,7 +467,7 @@ export default function App() {
     } catch (err) {
       setVideoError(
         err.message === "Failed to fetch"
-          ? "Cannot reach Python backend at http://localhost:8000. Run 'uvicorn main:app --reload --port 8000' in the backend folder first."
+          ? `Cannot reach Python backend at ${API_URL}. Verify the backend server is running and CORS allows this origin.`
           : err.message
       );
     } finally {
@@ -951,7 +967,7 @@ export default function App() {
                   <span>
                     <strong>Real AI Engine:</strong> Connects to FastAPI + OpenCV + YOLO + ByteTrack at{" "}
                     <code className="px-1.5 py-0.5 rounded bg-slate-900 text-cyan-300">
-                      {API_URL}/api/analyze-video
+                      {API_URL ? `${API_URL}/api/analyze-video` : "VITE_API_URL not set"}
                     </code>{" "}
                     for unique vehicle tracking without duplicate frame counts.
                   </span>
@@ -963,7 +979,11 @@ export default function App() {
                       : "bg-amber-500/20 text-amber-300"
                   }`}
                 >
-                  {backendOnline ? "Backend Online" : "Start backend/main.py"}
+                  {backendOnline
+                    ? "Backend Online"
+                    : API_URL
+                      ? "Backend Offline"
+                      : "Demo Mode (Set VITE_API_URL)"}
                 </span>
               </div>
 
@@ -1110,7 +1130,9 @@ export default function App() {
                       onClick={async () => {
                         if (webcamOn) {
                           setWebcamOn(false);
-                          await fetch(`${API_URL}/api/webcam-stop`, { method: "POST" }).catch(() => {});
+                          if (API_URL) {
+                            await fetch(`${API_URL}/api/webcam-stop`, { method: "POST" }).catch(() => {});
+                          }
                         } else {
                           setWebcamOn(true);
                         }
@@ -1125,7 +1147,11 @@ export default function App() {
                       {webcamOn ? "Stop Webcam" : "Start Live Webcam"}
                     </button>
                     <button
-                      onClick={() => fetch(`${API_URL}/api/webcam-reset`, { method: "POST" }).catch(() => {})}
+                      onClick={() => {
+                        if (API_URL) {
+                          fetch(`${API_URL}/api/webcam-reset`, { method: "POST" }).catch(() => {});
+                        }
+                      }}
                       className="px-3 py-2 rounded-xl text-xs bg-slate-800 text-slate-300 hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
@@ -1137,11 +1163,17 @@ export default function App() {
                 {webcamOn ? (
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                     <div className="lg:col-span-2">
-                      <img
-                        src={`${API_URL}/api/webcam-stream`}
-                        alt="Live AI Traffic Stream"
-                        className="w-full rounded-xl border border-cyan-500/30 bg-black min-h-[260px] object-contain"
-                      />
+                      {API_URL ? (
+                        <img
+                          src={`${API_URL}/api/webcam-stream`}
+                          alt="Live AI Traffic Stream"
+                          className="w-full rounded-xl border border-cyan-500/30 bg-black min-h-[260px] object-contain"
+                        />
+                      ) : (
+                        <div className="w-full rounded-xl border border-amber-500/30 bg-slate-900/80 min-h-[260px] flex items-center justify-center p-6 text-center text-xs text-amber-200">
+                          Live webcam streaming requires a locally running or separately hosted FastAPI + OpenCV backend. Set VITE_API_URL to connect one.
+                        </div>
+                      )}
                     </div>
                     <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3">
                       <p className="text-xs text-slate-400">Live Unique Vehicles</p>

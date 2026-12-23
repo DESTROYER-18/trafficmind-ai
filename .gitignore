@@ -224,6 +224,9 @@ __marimo__/
 # Node / Frontend
 node_modules/
 frontend/dist/
+.vercel/
+.env.local
+.env.*.local
 
 # Project runtime outputs, local database & model weights
 backend/outputs/
