@@ -163,6 +163,12 @@ def transcode_to_h264(input_path: str, output_path: str) -> bool:
         input_path,
         "-c:v",
         "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "28",
+        "-threads",
+        "1",
         "-pix_fmt",
         "yuv420p",
         "-movflags",
@@ -197,7 +203,8 @@ async def analyze_video(request: Request, file: UploadFile = File(...)):
     writer = None
     raw_output_path = None
     try:
-        temp_file.write(await file.read())
+        # Stream upload in chunks to avoid loading the whole video into RAM
+        shutil.copyfileobj(file.file, temp_file)
         temp_file.close()
 
         cap = cv2.VideoCapture(temp_file.name)

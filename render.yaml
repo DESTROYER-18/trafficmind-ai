@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: trafficmind-ai-backend
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: YOLO_MODEL
+        value: /app/yolo11n.pt
+      - key: CORS_ORIGINS
+        value: "*"
